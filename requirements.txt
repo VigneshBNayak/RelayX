@@ -1,0 +1,6 @@
+-r services/api_gateway/requirements.txt
+-r services/event_service/requirements.txt
+-r services/delivery_service/requirements.txt
+-r services/analytics_service/requirements.txt
+pytest==8.3.4
+ruff==0.9.7

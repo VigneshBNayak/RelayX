@@ -1,0 +1,136 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: relayx
+      POSTGRES_USER: relayx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-relayx-local-only}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relayx -d relayx"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [relayx]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [relayx]
+
+  event-service:
+    image: ${ECR_REGISTRY:-relayx}/relayx-event-service:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: services/event_service/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:-relayx-local-only}@postgres:5432/relayx
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks: [relayx]
+
+  delivery-service:
+    image: ${ECR_REGISTRY:-relayx}/relayx-delivery-service:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: services/delivery_service/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:-relayx-local-only}@postgres:5432/relayx
+      EVENT_SERVICE_URL: http://event-service:8000
+      RELAYX_ENV: ${RELAYX_ENV:-development}
+      RETRY_BACKOFF_BASE_SECONDS: ${RETRY_BACKOFF_BASE_SECONDS:-1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      event-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks: [relayx]
+
+  analytics-service:
+    image: ${ECR_REGISTRY:-relayx}/relayx-analytics-service:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: services/analytics_service/Dockerfile
+    environment:
+      EVENT_SERVICE_URL: http://event-service:8000
+      DELIVERY_SERVICE_URL: http://delivery-service:8000
+    depends_on:
+      event-service:
+        condition: service_healthy
+      delivery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks: [relayx]
+
+  api-gateway:
+    image: ${ECR_REGISTRY:-relayx}/relayx-api-gateway:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: services/api_gateway/Dockerfile
+    environment:
+      EVENT_SERVICE_URL: http://event-service:8000
+      DELIVERY_SERVICE_URL: http://delivery-service:8000
+      ANALYTICS_SERVICE_URL: http://analytics-service:8000
+      REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      event-service:
+        condition: service_healthy
+      delivery-service:
+        condition: service_healthy
+      analytics-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks: [relayx]
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  relayx:
+    driver: bridge
