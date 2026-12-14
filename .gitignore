@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
@@ -10,3 +12,5 @@ htmlcov/
 .idea/
 .vscode/
 aws/*.pem
+.relayx-deployment.json
+.relayx-deployment.pending.json

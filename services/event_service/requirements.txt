@@ -1,5 +1,7 @@
 fastapi==0.115.8
 psycopg[binary]==3.2.6
 redis==5.2.1
+PyJWT[crypto]==2.15.1
+cryptography==51.0.1
 sqlalchemy==2.0.38
 uvicorn[standard]==0.34.0

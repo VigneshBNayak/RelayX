@@ -1,3 +1,5 @@
 fastapi==0.115.8
 httpx==0.28.1
+PyJWT[crypto]==2.15.1
+cryptography==51.0.1
 uvicorn[standard]==0.34.0

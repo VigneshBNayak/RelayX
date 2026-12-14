@@ -10,6 +10,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci-placeholder-postgres-password
+      RELAYX_REQUIRE_HTTPS: "false"
+      RELAYX_API_KEYS: '{"tenant-a":"ci-placeholder-api-key-at-least-16-chars"}'
+      RELAYX_KEY_EVENT_GATEWAY: ci-placeholder-event-gateway-service-key-32
+      RELAYX_KEY_DELIVERY_GATEWAY: ci-placeholder-delivery-gateway-service-key-32
+      RELAYX_KEY_ANALYTICS_GATEWAY: ci-placeholder-analytics-gateway-service-key-32
+      RELAYX_KEY_DELIVERY_EVENT: ci-placeholder-delivery-event-service-key-32
+      RELAYX_KEY_ANALYTICS_EVENT: ci-placeholder-analytics-event-service-key-32
+      RELAYX_KEY_ANALYTICS_DELIVERY: ci-placeholder-analytics-delivery-service-key-32
+      RELAYX_TENANT_CONTEXT_PRIVATE_KEY_B64: Y2ktcHJpdmF0ZS1rZXktcGxhY2Vob2xkZXI=
+      RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64: Y2ktcHVibGljLWtleS1wbGFjZWhvbGRlcg==
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

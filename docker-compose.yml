@@ -1,10 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_DB: relayx
       POSTGRES_USER: relayx
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-relayx-local-only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -13,10 +13,10 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [relayx]
+    networks: [relayx-internal]
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -26,16 +26,20 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [relayx]
+    networks: [relayx-internal]
 
   event-service:
-    image: ${ECR_REGISTRY:-relayx}/relayx-event-service:${IMAGE_TAG:-local}
+    image: ${EVENT_SERVICE_IMAGE:-relayx/relayx-event-service:local}
     build:
       context: .
       dockerfile: services/event_service/Dockerfile
     environment:
-      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:-relayx-local-only}@postgres:5432/relayx
+      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/relayx
       REDIS_URL: redis://redis:6379/0
+      RELAYX_KEY_EVENT_GATEWAY: ${RELAYX_KEY_EVENT_GATEWAY:?Set RELAYX_KEY_EVENT_GATEWAY in .env}
+      RELAYX_KEY_DELIVERY_EVENT: ${RELAYX_KEY_DELIVERY_EVENT:?Set RELAYX_KEY_DELIVERY_EVENT in .env}
+      RELAYX_KEY_ANALYTICS_EVENT: ${RELAYX_KEY_ANALYTICS_EVENT:?Set RELAYX_KEY_ANALYTICS_EVENT in .env}
+      RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64: ${RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64:?Set RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64 in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,17 +52,20 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
-    networks: [relayx]
+    networks: [relayx-internal]
 
   delivery-service:
-    image: ${ECR_REGISTRY:-relayx}/relayx-delivery-service:${IMAGE_TAG:-local}
+    image: ${DELIVERY_SERVICE_IMAGE:-relayx/relayx-delivery-service:local}
     build:
       context: .
       dockerfile: services/delivery_service/Dockerfile
     environment:
-      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:-relayx-local-only}@postgres:5432/relayx
+      DATABASE_URL: postgresql+psycopg://relayx:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/relayx
       EVENT_SERVICE_URL: http://event-service:8000
-      RELAYX_ENV: ${RELAYX_ENV:-development}
+      RELAYX_KEY_DELIVERY_GATEWAY: ${RELAYX_KEY_DELIVERY_GATEWAY:?Set RELAYX_KEY_DELIVERY_GATEWAY in .env}
+      RELAYX_KEY_ANALYTICS_DELIVERY: ${RELAYX_KEY_ANALYTICS_DELIVERY:?Set RELAYX_KEY_ANALYTICS_DELIVERY in .env}
+      RELAYX_KEY_DELIVERY_EVENT: ${RELAYX_KEY_DELIVERY_EVENT:?Set RELAYX_KEY_DELIVERY_EVENT in .env}
+      RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64: ${RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64:?Set RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64 in .env}
       RETRY_BACKOFF_BASE_SECONDS: ${RETRY_BACKOFF_BASE_SECONDS:-1}
     depends_on:
       postgres:
@@ -72,16 +79,22 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
-    networks: [relayx]
+    networks:
+      - relayx-internal
+      - webhook-egress
 
   analytics-service:
-    image: ${ECR_REGISTRY:-relayx}/relayx-analytics-service:${IMAGE_TAG:-local}
+    image: ${ANALYTICS_SERVICE_IMAGE:-relayx/relayx-analytics-service:local}
     build:
       context: .
       dockerfile: services/analytics_service/Dockerfile
     environment:
       EVENT_SERVICE_URL: http://event-service:8000
       DELIVERY_SERVICE_URL: http://delivery-service:8000
+      RELAYX_KEY_ANALYTICS_GATEWAY: ${RELAYX_KEY_ANALYTICS_GATEWAY:?Set RELAYX_KEY_ANALYTICS_GATEWAY in .env}
+      RELAYX_KEY_ANALYTICS_EVENT: ${RELAYX_KEY_ANALYTICS_EVENT:?Set RELAYX_KEY_ANALYTICS_EVENT in .env}
+      RELAYX_KEY_ANALYTICS_DELIVERY: ${RELAYX_KEY_ANALYTICS_DELIVERY:?Set RELAYX_KEY_ANALYTICS_DELIVERY in .env}
+      RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64: ${RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64:?Set RELAYX_TENANT_CONTEXT_PUBLIC_KEY_B64 in .env}
     depends_on:
       event-service:
         condition: service_healthy
@@ -94,10 +107,10 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
-    networks: [relayx]
+    networks: [relayx-internal]
 
   api-gateway:
-    image: ${ECR_REGISTRY:-relayx}/relayx-api-gateway:${IMAGE_TAG:-local}
+    image: ${API_GATEWAY_IMAGE:-relayx/relayx-api-gateway:local}
     build:
       context: .
       dockerfile: services/api_gateway/Dockerfile
@@ -107,6 +120,14 @@ services:
       ANALYTICS_SERVICE_URL: http://analytics-service:8000
       REDIS_URL: redis://redis:6379/0
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+      RELAYX_DELIVERY_RECOVERY_INTERVAL_SECONDS: ${RELAYX_DELIVERY_RECOVERY_INTERVAL_SECONDS:-10}
+      RELAYX_API_KEYS: ${RELAYX_API_KEYS:?Set RELAYX_API_KEYS in .env}
+      RELAYX_REQUIRE_HTTPS: ${RELAYX_REQUIRE_HTTPS:?Set RELAYX_REQUIRE_HTTPS in .env}
+      RELAYX_TRUSTED_PROXY_CIDRS: ${RELAYX_TRUSTED_PROXY_CIDRS:-}
+      RELAYX_KEY_EVENT_GATEWAY: ${RELAYX_KEY_EVENT_GATEWAY:?Set RELAYX_KEY_EVENT_GATEWAY in .env}
+      RELAYX_KEY_DELIVERY_GATEWAY: ${RELAYX_KEY_DELIVERY_GATEWAY:?Set RELAYX_KEY_DELIVERY_GATEWAY in .env}
+      RELAYX_KEY_ANALYTICS_GATEWAY: ${RELAYX_KEY_ANALYTICS_GATEWAY:?Set RELAYX_KEY_ANALYTICS_GATEWAY in .env}
+      RELAYX_TENANT_CONTEXT_PRIVATE_KEY_B64: ${RELAYX_TENANT_CONTEXT_PRIVATE_KEY_B64:?Set RELAYX_TENANT_CONTEXT_PRIVATE_KEY_B64 in .env}
     ports:
       - "${GATEWAY_PORT:-8000}:8000"
     depends_on:
@@ -125,12 +146,22 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
-    networks: [relayx]
+    networks:
+      - relayx-internal
+      - gateway-ingress
 
 volumes:
   postgres_data:
   redis_data:
 
 networks:
-  relayx:
+  relayx-internal:
     driver: bridge
+    internal: true
+    enable_ipv6: false
+  gateway-ingress:
+    driver: bridge
+    enable_ipv6: false
+  webhook-egress:
+    driver: bridge
+    enable_ipv6: false

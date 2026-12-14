@@ -1,11 +1,26 @@
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from services.common.auth import (
+    InternalContext,
+    create_internal_headers,
+    internal_service_dependency,
+    validate_service_config,
+)
 
-app = FastAPI(title="RelayX Analytics Service", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    validate_service_config("analytics", {"gateway", "event", "delivery"}, "public")
+    yield
+
+
+app = FastAPI(title="RelayX Analytics Service", version="1.0.0", lifespan=lifespan)
 REQUEST_TIMEOUT = 5.0
+GATEWAY_AUTH = internal_service_dependency("analytics", {"gateway"})
 
 
 @app.get("/health")
@@ -13,28 +28,34 @@ def health() -> dict[str, str]:
     return {"service": "analytics-service", "status": "ok"}
 
 
-async def fetch_json(url: str) -> Any:
+async def fetch_json(url: str, headers: dict[str, str] | None = None) -> Any:
     try:
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
-            response = await client.get(url)
+            response = await client.get(url, headers=headers)
             response.raise_for_status()
             return response.json()
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(status_code=502, detail="A dependent service is unavailable") from error
 
 
-async def get_metrics() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+async def get_metrics(auth: InternalContext) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     event_service = os.getenv("EVENT_SERVICE_URL", "http://event-service:8000").rstrip("/")
     delivery_service = os.getenv("DELIVERY_SERVICE_URL", "http://delivery-service:8000").rstrip("/")
-    events, deliveries = await fetch_json(f"{event_service}/events?limit=1000"), await fetch_json(
-        f"{delivery_service}/deliveries?limit=1000"
+    event_headers = create_internal_headers("analytics", "event", auth.tenant_id, auth.token)
+    delivery_headers = create_internal_headers("analytics", "delivery", auth.tenant_id, auth.token)
+    events, deliveries = await fetch_json(
+        f"{event_service}/events?limit=1000",
+        headers=event_headers,
+    ), await fetch_json(
+        f"{delivery_service}/deliveries?limit=1000",
+        headers=delivery_headers,
     )
     return events, deliveries
 
 
 @app.get("/analytics/overview")
-async def overview() -> dict[str, Any]:
-    events, deliveries = await get_metrics()
+async def overview(auth: InternalContext = Depends(GATEWAY_AUTH)) -> dict[str, Any]:
+    events, deliveries = await get_metrics(auth)
     succeeded = sum(delivery["status"] == "succeeded" for delivery in deliveries)
     failed = sum(delivery["status"] == "failed" for delivery in deliveries)
     total = len(deliveries)
@@ -54,8 +75,8 @@ async def overview() -> dict[str, Any]:
 
 
 @app.get("/analytics/deliveries")
-async def delivery_analytics() -> dict[str, Any]:
-    _, deliveries = await get_metrics()
+async def delivery_analytics(auth: InternalContext = Depends(GATEWAY_AUTH)) -> dict[str, Any]:
+    _, deliveries = await get_metrics(auth)
     counts: dict[str, int] = {}
     for delivery in deliveries:
         counts[delivery["status"]] = counts.get(delivery["status"], 0) + 1
@@ -69,9 +90,17 @@ async def delivery_analytics() -> dict[str, Any]:
 
 
 @app.get("/analytics/events")
-async def event_analytics() -> dict[str, Any]:
-    events, _ = await get_metrics()
+async def event_analytics(auth: InternalContext = Depends(GATEWAY_AUTH)) -> dict[str, Any]:
+    events, _ = await get_metrics(auth)
     counts: dict[str, int] = {}
     for event in events:
         counts[event["status"]] = counts.get(event["status"], 0) + 1
-    return {"total": len(events), "by_status": counts, "recent_events": events[:20]}
+    recent_events = [
+        {
+            key: event[key]
+            for key in ("event_id", "event_type", "status", "created_at", "updated_at")
+            if key in event
+        }
+        for event in events[:20]
+    ]
+    return {"total": len(events), "by_status": counts, "recent_events": recent_events}
